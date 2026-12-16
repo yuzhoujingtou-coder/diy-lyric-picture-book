@@ -1,0 +1,4 @@
+interface:
+  display_name: "DIY Lyric Picture Book"
+  short_description: "用一段歌词创作复古水彩或丝网印刷绘本，参考图可选，预览确认后交付打印版和阅读版"
+  default_prompt: "用 $diy-lyric-picture-book 帮我做一本歌词绘本。"
