@@ -16,6 +16,12 @@ measure 默认用 110 mm 宽的文字区，复古高度 52 mm，丝网印刷 mod
 
 仅当自然分法仍无法兼顾可读性时才补必要的空白页，最多三页。程序在封底前自动补足 A5 总页数至 4 的倍数。有指定位置时才显式加入 {"blank": true}，空白页不放歌词、图或页码。计算全书时包括两张封页、所有内页及补白。A4 实际张数是总页数除以四，打印面数是总页数除以二。若计划因实际构图变化，更新统计和对应关系。
 
+## 复古绘本开篇首字
+
+`vintage` 在测量、预览和拼版时自动识别第一段歌词的首个字母（中文取首字），跳过标签、空格和标点，保留原文大小写。全书仅此一处按所在歌词框正文字号的 1.35 倍排印，与同行共用基线，不下沉。Gill Sans 优先使用半粗体，缺少对应字重时用同色细描边略微加粗。旧稿中的 `initial` 开关在复古风中不再控制首字。丝网印刷风保留原有设置。
+
+为放大后的字形预留宽度和顶部净空，特别检查上方的演唱者标签与插画。空间不足时调整文字框或分页。旧版复古绘本如需重新导出，先重新预览并取得确认。
+
 ## Text and illustration spacing
 
 - Reserve room for the full lyric block or credits and their surrounding clear space when planning the artwork. For text next to a distinct scene, vignette, or subject, use a 10 mm clear gap as the A5 layout default. Aim for 12–15 mm at edges with dense detail or strong contrast.
@@ -40,7 +46,7 @@ All sizes use millimeters except point sizes (suffix `_pt`). A rectangle is `[le
     {
       "image": "art/01.png",
       "blocks": [
-        {"lines": [1, 4], "box_mm": [62, 28, 76, 40], "align": "center", "initial": true}
+        {"lines": [1, 4], "box_mm": [62, 28, 76, 40], "align": "center"}
       ]
     },
     {
@@ -62,7 +68,7 @@ All sizes use millimeters except point sizes (suffix `_pt`). A rectangle is `[le
 
 An image may be a path (use the selected style's default placement), or an object with `path`, `box_mm`, `fit` (`contain` or `cover`) and optional `crop`. A `crop` is the explicit proportional rectangle `[left, top, width, height]` within the source (values between 0 and 1). Use it only on inspected art. `cover` fills the box with proportional edge cropping and `contain` fits the whole selected region. Modern page images default to inset placement on plain white paper, above or below text boxes depending on actual available space. Explicit boxes support individualized layouts. Keep Modern image boxes separate from text boxes. Aim to use no more than about 40% of the page for an illustration box.
 
-Optional manifest keys include `body_size_pt`, `leading_pt`, `title_size_pt`, and `fonts` (keys `body`, `cover`, `folio`). Use a relative TrueType path for each value or an object with `path` and zero-based TTC `index`. Use the same cover typeface for title and subtitle. Each text block may set `size_pt`, `leading_pt`, `ink`, `label`, `initial` and `align` (`left` or `center`). Labels identify singers or sections and are omitted by default. For mixed lyrics, e.g. a duet with a one-line solo, split the ranges or add a short cue beside the affected line while keeping the source order. Include inspected images on both covers and on every illustrated leaf. Omit credit_lines and subtitle when the corresponding information is absent. For credit-free backs, compose the closing illustration across the available space.
+Optional manifest keys include `body_size_pt`, `leading_pt`, `title_size_pt`, and `fonts` (keys `body`, `cover`, `folio`). Use a relative TrueType path for each value or an object with `path` and zero-based TTC `index`. Use the same cover typeface for title and subtitle. Each text block may set `size_pt`, `leading_pt`, `ink`, `label` and `align` (`left` or `center`). Labels identify singers or sections and are omitted by default. For mixed lyrics, e.g. a duet with a one-line solo, split the ranges or add a short cue beside the affected line while keeping the source order. Include inspected images on both covers and on every illustrated leaf. Omit credit_lines and subtitle when the corresponding information is absent. For credit-free backs, compose the closing illustration across the available space.
 
 Use enough safe padding for normal home printers. The renderer protects text boxes within the safe area, reports text overflow, and pads the booklet as needed. Review every final leaf because image content and visual placement depend on the actual artwork. Full-page Vintage art can meet the trim. A printer with standard margins may leave a white border at actual size. Text and meaningful subjects should remain comfortably inside. The file is sized for a folded home-print booklet.
 

@@ -31,6 +31,7 @@ PRESETS = {
 }
 ROLES = ("cover", "body", "folio")
 INK = "#342a24"
+INITIAL_SCALE = 1.35
 
 
 @dataclass(frozen=True)
@@ -132,29 +133,84 @@ def checked_text(text, font):
         raise ValueError(f"Font cannot render {''.join(missing[:14])!r}. Set an embeddable font for this role.")
 
 
-def wrap_line(text, font, size, max_width):
+def opening_letter(lines):
+    """First sung letter in stanza one, regardless of page or block breaks."""
+    for number, line in enumerate(lines, 1):
+        if number > 1 and line.stanza_start:
+            break
+        for char in line.text:
+            if char.isalpha():
+                return number, char
+    return None, None
+
+
+def initial_face(body, char):
+    # Match by face name: TTC indices may vary with the system font version.
+    if pdfmetrics.getFont(body).face.name == b"GillSans":
+        path = MAC_FONTS / "GillSans.ttc"
+        if path.is_file():
+            for index in (4, 1):
+                try:
+                    candidate = TTFont("Songbook-GillInitial", str(path), subfontIndex=index)
+                except (TTFError, IndexError):
+                    continue
+                if (candidate.face.name in (b"GillSans-SemiBold", b"GillSans-Bold")
+                        and candidate.face.charToGlyph.get(ord(char))):
+                    pdfmetrics.registerFont(candidate)
+                    return candidate.fontName
+    # Keep the same family and glyph coverage. Thicken just this letter in PDF.
+    return body
+
+
+def opening_style(lines, font, vintage):
+    if vintage:
+        number, char = opening_letter(lines)
+        if char:
+            return number, initial_face(font, char)
+    return None, None
+
+
+def wrap_line(text, font, size, max_width, initial_font=None):
     checked_text(text, font)
     tokens = re.findall(r"\S+\s*", text)
     rows = []
+    pending = bool(initial_font)
+    if pending:
+        char = next(ch for ch in text if ch.isalpha())
+        extra = (pdfmetrics.stringWidth(char, initial_font, size * INITIAL_SCALE)
+                 - pdfmetrics.stringWidth(char, font, size))
+
+    def fits(candidate):
+        width = pdfmetrics.stringWidth(candidate, font, size)
+        if pending and any(c.isalpha() for c in candidate):
+            width += extra
+        return width <= max_width
+
+    def emit(row):
+        nonlocal pending
+        rows.append(row.rstrip())
+        if pending and any(c.isalpha() for c in row):
+            pending = False
+
     current = ""
     for token in tokens:
-        if pdfmetrics.stringWidth((current + token).rstrip(), font, size) <= max_width:
+        if fits((current + token).rstrip()):
             current += token
             continue
         if current:
-            rows.append(current.rstrip())
+            emit(current)
         current = token
-        while pdfmetrics.stringWidth(current.rstrip(), font, size) > max_width:
+        while not fits(current.rstrip()):
             # Unbroken long words and CJK lines can still take a physical wrap.
             split = 1
-            if pdfmetrics.stringWidth(current[0], font, size) > max_width:
+            if not fits(current[0]):
                 raise ValueError("The lyric box is narrower than one letter at the selected size.")
-            while split < len(current) and pdfmetrics.stringWidth(current[:split + 1], font, size) <= max_width:
+            while split < len(current) and fits(current[:split + 1]):
                 split += 1
-            rows.append(current[:split].rstrip())
+            emit(current[:split])
             current = current[split:].lstrip()
     if current:
-        rows.append(current.rstrip())
+        emit(current)
     return rows
 
 
@@ -230,7 +286,9 @@ def measure(args):
     per_page = math.floor((usable - size * .20) / leading)
     if per_page < 1:
         raise ValueError("The specified box is too shallow for a lyric line.")
-    counts = [len(wrap_line(line.text, font, size, width)) for line in lines]
+    first, face = opening_style(lines, font, args.style == "vintage")
+    counts = [len(wrap_line(line.text, font, size, width, face if n == first else None))
+              for n, line in enumerate(lines, 1)]
     if max(counts) > per_page:
         raise ValueError("A single source line does not fit the specified box.")
     ranges = paginate(lines, counts, per_page)
@@ -286,7 +344,7 @@ def image_on(pdf, spec, base, default_box, default_fit):
     pdf.restoreState()
 
 
-def lyric_block(pdf, block, lines, font, default_size, default_leading):
+def lyric_block(pdf, block, lines, font, default_size, default_leading, vintage, opening):
     box = Box.parse(block["box_mm"], "lyric block", SAFE)
     x, y, width, height = box.pdf()
     start, end = block["lines"]
@@ -295,34 +353,63 @@ def lyric_block(pdf, block, lines, font, default_size, default_leading):
     align = block.get("align", "left")
     if align not in ("left", "center"):
         raise ValueError("Lyric alignment must be left or center.")
+    first, face = opening
+    has_initial = first is not None and start <= first <= end
+    # Preserve explicit legacy options only in the two screen-print presets.
+    legacy = not vintage and block.get("initial", False)
     rows = []
     label = block.get("label", "")
     if label:
         checked_text(label, font)
-        rows.append((label, size * .76, 0, False))
+        rows.append((label, size * .76, 0, None))
     for index, line in enumerate(lines[start - 1:end]):
-        initial = index == 0 and block.get("initial", False)
-        extra = pdfmetrics.stringWidth(line.text[0], font, size * .28) if initial else 0
-        for offset, row in enumerate(wrap_line(line.text, font, size, width - extra)):
+        pending = start + index == first
+        extra = pdfmetrics.stringWidth(line.text[0], font, size * .28) if legacy and index == 0 else 0
+        wrapped = wrap_line(line.text, font, size, width - extra, face if pending else None)
+        for offset, row in enumerate(wrapped):
+            pos = None
+            if pending:
+                pos = next((i for i, ch in enumerate(row) if ch.isalpha()), None)
+                pending = pos is None
+            elif legacy and not index and not offset:
+                pos = 0
             rows.append((row, size, leading * .5 if index and not offset and line.stanza_start else 0,
-                         initial and offset == 0))
-    baseline = y + height - size * (1.25 if block.get("initial") else 1.02)
+                         pos))
+    baseline = y + height - size * (1.25 if has_initial or legacy else 1.02)
     advance = 0
-    pdf.setFillColor(HexColor(block.get("ink", INK)))
-    for row, font_size, gap, initial in rows:
+    ink = HexColor(block.get("ink", INK))
+    pdf.setFillColor(ink)
+    for row, font_size, gap, pos in rows:
         baseline -= advance + gap
-        init_size = font_size * 1.28 if initial else font_size
-        init_width = pdfmetrics.stringWidth(row[0], font, init_size)
-        actual_width = init_width + pdfmetrics.stringWidth(row[1:], font, font_size)
+        pos0 = pos if pos is not None else 0
+        init_size = font_size * (INITIAL_SCALE if vintage else 1.28) if pos is not None else font_size
+        init_font = face if vintage and pos is not None else font
+        init_width = pdfmetrics.stringWidth(row[pos0], init_font, init_size)
+        actual_width = init_width + pdfmetrics.stringWidth(row[:pos0] + row[pos0+1:], font, font_size)
         if baseline - font_size * .25 < y or actual_width > width + .01:
             raise ValueError(f"Lyrics {start}–{end} overflow the text box. Enlarge it or adjust the layout.")
         left = x if align == "left" else x + (width - actual_width) / 2
+        stroke = vintage and pos is not None and init_font == font
+        if stroke:
+            pdf.saveState()
+            pdf.setStrokeColor(ink)
+            pdf.setLineJoin(1)
+            pdf.setLineWidth(init_size * .022)
         t = pdf.beginText(left, baseline)
-        t.setFont(font, init_size)
-        t.textOut(row[0])
+        if pos0:
+            t.setFont(font, font_size)
+            t.textOut(row[:pos0])
+        if stroke:
+            t.setTextRenderMode(2)
+        t.setFont(init_font, init_size)
+        t.textOut(row[pos0])
+        if stroke:
+            t.setTextRenderMode(0)
         t.setFont(font, font_size)
-        t.textOut(row[1:])
+        t.textOut(row[pos0+1:])
         pdf.drawText(t)
+        if stroke:
+            pdf.restoreState()
         advance = leading
 
 
@@ -469,6 +556,7 @@ def render(args):
     samples = {"cover": title + subtitle, "folio": "0123456789",
                "body": "".join(line.text for line in lines) + "".join(labels + back.get("credit_lines", []))}
     fonts = load_fonts(style, data.get("fonts", {}), base, args.portable_fonts, samples)
+    opening = opening_style(lines, fonts["body"], vintage)
     default_size = positive(data.get("body_size_pt", 12.5 if vintage else 13.5), "body size")
     default_leading = positive(data["leading_pt"], "body leading") if "leading_pt" in data else None
     full = Box(0, 0, PAGE_W, PAGE_H)
@@ -496,7 +584,7 @@ def render(args):
                 box = full if vintage or explicit else modern_image_box(blocks)
                 image_on(pdf, image, base, box, "cover" if vintage else "contain")
             for block in blocks:
-                lyric_block(pdf, block, lines, fonts["body"], default_size, default_leading)
+                lyric_block(pdf, block, lines, fonts["body"], default_size, default_leading, vintage, opening)
             if not page.get("blank"):
                 folio(pdf, index, style, fonts["folio"], page.get("folio_ink", INK))
         pdf.restoreState()
